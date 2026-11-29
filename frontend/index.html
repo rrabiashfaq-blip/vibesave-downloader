@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibeSave — Video Downloader</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css?v=4" />
+</head>
+<body>
+  <!-- Cosmic Ambient Glows -->
+  <div class="bg-orb orb-top-left" aria-hidden="true"></div>
+  <div class="bg-orb orb-top-right" aria-hidden="true"></div>
+  <div class="bg-orb orb-bottom" aria-hidden="true"></div>
+
+  <!-- Full-Width Web App Navbar -->
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a href="/" class="brand" aria-label="VibeSave Video Downloader">
+        <span class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 48 48" fill="none">
+            <defs>
+              <linearGradient id="logoGrad" x1="6" y1="6" x2="42" y2="42" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#E04097" />
+                <stop offset="100%" stop-color="#7C2AE8" />
+              </linearGradient>
+            </defs>
+            <circle cx="24" cy="24" r="21" fill="url(#logoGrad)" fill-opacity="0.18" stroke="url(#logoGrad)" stroke-width="2.4" />
+            <path d="M14.5 21A10 10 0 1 1 17 31.2" stroke="#F5D0FE" stroke-width="2.4" stroke-linecap="round" />
+            <path d="M24 15.5V27.5M24 27.5L19.5 23M24 27.5L28.5 23" stroke="#FFFFFF" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M18 32H30" stroke="#F472B6" stroke-width="2.4" stroke-linecap="round" />
+          </svg>
+        </span>
+        <span class="brand-name">VibeSave</span>
+      </a>
+
+      <div class="nav-right">
+        <span class="privacy-pill">
+          <span class="status-dot"></span>
+          Direct to Device
+        </span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Web App Area -->
+  <main class="main-wrap">
+    <div class="container">
+      <section class="downloader-hero">
+        <div class="hero-copy">
+          <h1>Online Video Downloader</h1>
+          <p>Paste any video link below, choose quality, and download directly to your device.</p>
+        </div>
+
+        <!-- Paste Link Card -->
+        <div class="search-card">
+          <form id="analyzeForm" class="url-form" autocomplete="off">
+            <div class="input-shell">
+              <span class="link-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+
+              <input
+                type="url"
+                id="videoUrlInput"
+                placeholder="Paste link here..."
+                aria-label="Paste video link here"
+                required
+              />
+
+              <button type="button" id="clearBtn" class="icon-action-btn hidden" title="Clear" aria-label="Clear link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" />
+                </svg>
+              </button>
+
+              <button type="button" id="pasteBtn" class="paste-chip-btn" title="Paste link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span>Paste</span>
+              </button>
+            </div>
+
+            <button type="submit" id="analyzeBtn" class="gradient-btn analyze-submit-btn">
+              <span id="analyzeBtnLabel">Get Video</span>
+              <svg id="analyzeBtnArrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                <path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="analyzeSpinner" class="btn-spinner hidden" aria-hidden="true"></span>
+            </button>
+          </form>
+
+          <!-- Error Banner -->
+          <div id="errorBanner" class="error-banner hidden" role="alert">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M12 8v4M12 16h.01" stroke-linecap="round"></path>
+            </svg>
+            <span id="errorText">Could not analyze this link.</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Loading Skeleton -->
+      <section id="loadingCard" class="result-card skeleton-card hidden" aria-live="polite">
+        <div class="skeleton-thumb shimmer"></div>
+        <div class="skeleton-body">
+          <div class="skeleton-line w-40 shimmer"></div>
+          <div class="skeleton-line w-90 shimmer"></div>
+          <div class="skeleton-grid">
+            <div class="skeleton-pill shimmer"></div>
+            <div class="skeleton-pill shimmer"></div>
+            <div class="skeleton-pill shimmer"></div>
+            <div class="skeleton-pill shimmer"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Video & Quality Selector Card -->
+      <section id="resultCard" class="result-card hidden" aria-live="polite">
+        <div class="result-grid">
+          <!-- Left on PC / Top on Mobile: Video Preview -->
+          <div class="media-preview-col">
+            <div class="thumb-wrapper">
+              <img id="videoThumb" src="" alt="Video thumbnail" />
+              <div class="thumb-overlay-top">
+                <span id="videoPlatform" class="platform-badge">Video</span>
+              </div>
+              <div class="thumb-overlay-bottom">
+                <span id="videoDuration" class="duration-badge">00:00</span>
+              </div>
+            </div>
+            <div class="video-meta-block">
+              <h2 id="videoTitle" class="video-title">Video Title</h2>
+              <p id="videoAuthor" class="video-author"></p>
+            </div>
+          </div>
+
+          <!-- Right on PC / Bottom on Mobile: Quality Selector + Download -->
+          <div class="quality-selector-col">
+            <div class="quality-header">
+              <h3>Choose Quality</h3>
+            </div>
+
+            <div id="qualityGrid" class="quality-grid" role="radiogroup" aria-label="Select video quality"></div>
+
+            <!-- Live Download Progress -->
+            <div id="progressBox" class="progress-box hidden">
+              <div class="progress-top">
+                <span id="progressStage" class="progress-stage">Downloading...</span>
+                <span id="progressPercent" class="progress-percent">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="progressFill" class="progress-fill" style="width: 0%"></div>
+              </div>
+              <div class="progress-meta-row">
+                <span id="progressSpeed" class="progress-speed">Saving directly to device</span>
+                <button type="button" id="cancelJobBtn" class="cancel-link-btn">Cancel</button>
+              </div>
+            </div>
+
+            <!-- Single Clean Download Button -->
+            <div class="download-cta-wrap">
+              <button type="button" id="downloadBtn" class="gradient-btn download-main-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span id="downloadBtnText">Download</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js?v=4"></script>
+</body>
+</html>
