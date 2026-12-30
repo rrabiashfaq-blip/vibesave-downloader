@@ -81,6 +81,16 @@ class MainActivity : AppCompatActivity() {
                 val info = engine.ensureInitialized()
                 info.put("ok", true)
                 sendJsEvent("window.onEngineReady", info)
+
+                // Silently keep yt-dlp fresh once every 24h
+                val updated = engine.autoUpdateIfStale()
+                if (updated != null) {
+                    val fresh = JSONObject()
+                        .put("ok", true)
+                        .put("ffmpeg_ready", engine.ffmpegReady)
+                        .put("version", updated.optString("version"))
+                    sendJsEvent("window.onEngineReady", fresh)
+                }
             } catch (e: Exception) {
                 val err = JSONObject()
                     .put("ok", false)
@@ -145,7 +155,6 @@ class MainActivity : AppCompatActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
-            databaseEnabled = true
             mediaPlaybackRequiresUserGesture = false
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -236,7 +245,7 @@ class MainActivity : AppCompatActivity() {
                 .put("admob_test_mode", adManager.isTestMode)
                 .put("interstitial_ready", adManager.hasInterstitialReady())
                 .put("pending_url", pendingSharedUrl ?: "")
-                .put("app_version", "1.0.0")
+                .put("app_version", "1.0.1")
                 .toString()
         }
 

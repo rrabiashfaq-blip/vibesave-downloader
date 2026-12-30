@@ -53,10 +53,14 @@ jobs:
       - name: Publish direct APK download on GitHub Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-anime
-          name: "VibeSave Anime v1.0.0 (Direct APK)"
+          tag_name: v1.0.1-anime
+          name: "VibeSave Anime v1.0.1 (TikTok Fix + Auto-Update)"
           body: |
-            **100% Zero-Backend Android APK** (embedded Python + `yt-dlp` + `FFmpeg`, anime wallpaper theme, sakura petals, Share-to-VibeSave, and Google AdMob Test IDs).
+            **Fixed `[TikTok] Video not available, status code 0`!**
+            - Removed forced mobile User-Agent that triggered TikTok blocks
+            - Added smart retry chain (default `yt-dlp` → Chrome 142 desktop → Firefox 140 desktop → YouTube client fallback)
+            - Added fast **no-watermark TikTok HD MP4 / MP3 fallback** (works directly from phone when `yt-dlp` gets blocked!)
+            - Added silent **24h background `yt-dlp` auto-update**
 
             - **Modern Phones (Recommended):** `VibeSave-Anime-arm64-v8a.apk`
             - **Older 32-bit Phones:** `VibeSave-Anime-armeabi-v7a.apk`

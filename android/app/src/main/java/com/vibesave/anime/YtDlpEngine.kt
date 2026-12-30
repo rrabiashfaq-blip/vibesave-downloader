@@ -18,11 +18,14 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
@@ -37,10 +40,16 @@ class YtDlpEngine(
 ) {
     companion object {
         private const val TAG = "VibeSaveYtDlp"
-        private const val BROWSER_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+        // Modern desktop User-Agents used ONLY as retry fallbacks (never force mobile UA globally — breaks TikTok!)
+        private const val DESKTOP_CHROME_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36"
+        private const val DESKTOP_FIREFOX_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
         private const val SUBDIR_NAME = "VibeSave"
         private const val NOTIF_ID = 7021
+        private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+        private const val PREFS_NAME = "vibesave_engine_meta"
+        private const val KEY_LAST_UPDATE_CHECK = "last_ytdlp_update_check"
     }
 
     @Volatile
@@ -52,6 +61,8 @@ class YtDlpEngine(
         private set
 
     private val cancelledJobs = ConcurrentHashMap.newKeySet<String>()
+    // Caches resolved direct URLs from TikWM fallback so Download is instant after Analyze
+    private val directFallbackCache = ConcurrentHashMap<String, CachedDirectMedia>()
     private val speedPattern = Pattern.compile("at\\s+([0-9.]+\\s*[KMGTP]?i?B/s)", Pattern.CASE_INSENSITIVE)
     private val notifManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -86,10 +97,49 @@ class YtDlpEngine(
     fun updateYtDlp(): JSONObject {
         ensureInitialized()
         val status = YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit().putLong(KEY_LAST_UPDATE_CHECK, System.currentTimeMillis()).apply()
         val ver = getVersion()
         return JSONObject()
             .put("status", status?.name ?: "DONE")
             .put("version", ver)
+    }
+
+    /**
+     * Silently updates embedded yt-dlp in background at most once per 24h so extractors stay fresh.
+     */
+    fun autoUpdateIfStale(): JSONObject? {
+        return try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val last = prefs.getLong(KEY_LAST_UPDATE_CHECK, 0L)
+            if (System.currentTimeMillis() - last < UPDATE_INTERVAL_MS) return null
+            Log.d(TAG, "Running background yt-dlp freshness update...")
+            updateYtDlp()
+        } catch (e: Exception) {
+            Log.w(TAG, "Background yt-dlp update skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun isTikTokUrl(url: String): Boolean {
+        val u = url.lowercase(Locale.ROOT)
+        return "tiktok.com" in u || "vm.tiktok.com" in u || "vt.tiktok.com" in u
+    }
+
+    private fun isYouTubeUrl(url: String): Boolean {
+        val u = url.lowercase(Locale.ROOT)
+        return "youtube.com" in u || "youtu.be" in u
+    }
+
+    private fun isDirectMediaPath(url: String): Boolean {
+        val lowerPath = try {
+            Uri.parse(url).path?.lowercase(Locale.ROOT) ?: ""
+        } catch (_: Exception) {
+            ""
+        }
+        return lowerPath.endsWith(".mp4") || lowerPath.endsWith(".webm") ||
+            lowerPath.endsWith(".mov") || lowerPath.endsWith(".m4v") ||
+            lowerPath.endsWith(".mp3") || lowerPath.endsWith(".m4a")
     }
 
     fun analyzeUrl(rawUrl: String): JSONObject {
@@ -102,75 +152,248 @@ class YtDlpEngine(
 
         ensureInitialized()
 
-        return try {
-            val request = YoutubeDLRequest(cleanUrl).apply {
-                addOption("--dump-single-json")
-                addOption("--no-playlist")
-                addOption("--no-warnings")
-                addOption("--skip-download")
-                addOption("--socket-timeout", "18")
-                addOption("--extractor-retries", "2")
-                addOption("--user-agent", BROWSER_UA)
-            }
-            val response = YoutubeDL.getInstance().execute(request, null, null)
-            val jsonText = (response.out ?: "").trim()
-            if (jsonText.isBlank()) {
-                throw RuntimeException("Empty response from yt-dlp.")
-            }
-            val firstBrace = jsonText.indexOf('{')
-            val lastBrace = jsonText.lastIndexOf('}')
-            val parsed = if (firstBrace >= 0 && lastBrace > firstBrace) {
-                JSONObject(jsonText.substring(firstBrace, lastBrace + 1))
-            } else {
-                JSONObject(jsonText)
-            }
-            buildAnalyzeResponse(cleanUrl, parsed)
-        } catch (e: Exception) {
-            // Fallback for direct media URLs (.mp4/.webm/.mov/.mp3/.m4a)
-            val lowerPath = try {
-                Uri.parse(cleanUrl).path?.lowercase(Locale.ROOT) ?: ""
-            } catch (_: Exception) {
-                ""
-            }
-            if (lowerPath.endsWith(".mp4") || lowerPath.endsWith(".webm") ||
-                lowerPath.endsWith(".mov") || lowerPath.endsWith(".m4v") ||
-                lowerPath.endsWith(".mp3") || lowerPath.endsWith(".m4a")
-            ) {
-                val len = probeDirectContentLength(cleanUrl)
-                val fileName = Uri.parse(cleanUrl).lastPathSegment ?: "Direct Video"
-                val qualities = JSONArray()
-                    .put(
-                        JSONObject()
-                            .put("id", "1080p")
-                            .put("label", "Original Quality")
-                            .put("sub", "Direct Media")
-                            .put("badge", "HD")
-                            .put("ext", if (lowerPath.endsWith(".mp3")) "mp3" else "mp4")
-                            .put("size_human", humanSize(len).ifBlank { "Direct" })
-                    )
-                    .put(
-                        JSONObject()
-                            .put("id", "audio")
-                            .put("label", "MP3 Audio")
-                            .put("sub", "Audio Only • 192kbps")
-                            .put("badge", "MP3")
-                            .put("ext", "mp3")
-                            .put("size_human", "Audio")
-                    )
-                JSONObject()
-                    .put("url", cleanUrl)
-                    .put("title", fileName)
-                    .put("uploader", "Direct Media")
-                    .put("platform", "Direct Link")
-                    .put("duration", 0)
-                    .put("duration_human", "Direct File")
-                    .put("thumb_url", "")
-                    .put("qualities", qualities)
-            } else {
-                val cleanMsg = cleanErrorMessage(e.message ?: "Could not fetch video details.")
-                throw RuntimeException(cleanMsg)
+        // Direct media file shortcut
+        if (isDirectMediaPath(cleanUrl)) {
+            return buildDirectLinkAnalyzeResponse(cleanUrl)
+        }
+
+        // Build resilient yt-dlp attempt chain:
+        // 1) Native yt-dlp default (NO forced mobile UA — fixes TikTok status code 0!)
+        // 2) Fresh desktop Chrome UA
+        // 3) Fresh desktop Firefox UA (for TikTok / bot-sensitive sites) or android/web client (for YouTube)
+        val strategies = mutableListOf<AnalyzeStrategy>()
+        strategies.add(AnalyzeStrategy(name = "default", userAgent = null, extraArgs = emptyList()))
+        strategies.add(AnalyzeStrategy(name = "desktop_chrome", userAgent = DESKTOP_CHROME_UA, extraArgs = emptyList()))
+        if (isTikTokUrl(cleanUrl)) {
+            strategies.add(AnalyzeStrategy(name = "desktop_firefox", userAgent = DESKTOP_FIREFOX_UA, extraArgs = emptyList()))
+        } else if (isYouTubeUrl(cleanUrl)) {
+            strategies.add(
+                AnalyzeStrategy(
+                    name = "youtube_android",
+                    userAgent = null,
+                    extraArgs = listOf("--extractor-args" to "youtube:player_client=android,web")
+                )
+            )
+        }
+
+        var lastError: Exception? = null
+        for (strategy in strategies) {
+            try {
+                Log.d(TAG, "Analyzing ($cleanUrl) with strategy=${strategy.name}")
+                val parsed = executeDumpJson(cleanUrl, strategy)
+                directFallbackCache.remove(cleanUrl)
+                return buildAnalyzeResponse(cleanUrl, parsed)
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Strategy ${strategy.name} failed: ${e.message}")
             }
         }
+
+        // For TikTok: automatic no-watermark direct resolver fallback (zero backend of ours!)
+        if (isTikTokUrl(cleanUrl)) {
+            try {
+                Log.d(TAG, "Trying TikWM fallback for TikTok URL...")
+                return analyzeTikTokViaTikWm(cleanUrl)
+            } catch (tkErr: Exception) {
+                Log.w(TAG, "TikWM fallback failed: ${tkErr.message}")
+            }
+        }
+
+        // Last-chance: if error looks like outdated yt-dlp, try updating once and retry default
+        val errMsg = lastError?.message ?: "Could not fetch video details."
+        if (looksLikeOutdatedYtDlp(errMsg)) {
+            try {
+                Log.d(TAG, "Attempting auto-update of yt-dlp after error...")
+                updateYtDlp()
+                val parsed = executeDumpJson(cleanUrl, AnalyzeStrategy("after_update", null, emptyList()))
+                return buildAnalyzeResponse(cleanUrl, parsed)
+            } catch (retryErr: Exception) {
+                lastError = retryErr
+            }
+        }
+
+        throw RuntimeException(cleanErrorMessage(lastError?.message ?: errMsg))
+    }
+
+    private fun looksLikeOutdatedYtDlp(msg: String): Boolean {
+        val m = msg.lowercase(Locale.ROOT)
+        return "status code 0" in m ||
+            "unable to extract" in m ||
+            "unexpected response" in m ||
+            "confirm you are on the latest" in m ||
+            "sign in to confirm" in m ||
+            "http error 403" in m
+    }
+
+    private fun executeDumpJson(cleanUrl: String, strategy: AnalyzeStrategy): JSONObject {
+        val request = YoutubeDLRequest(cleanUrl).apply {
+            addOption("--dump-single-json")
+            addOption("--no-playlist")
+            addOption("--no-warnings")
+            addOption("--skip-download")
+            addOption("--socket-timeout", "18")
+            addOption("--extractor-retries", "2")
+            if (!strategy.userAgent.isNullOrBlank()) {
+                addOption("--user-agent", strategy.userAgent)
+            }
+            for ((k, v) in strategy.extraArgs) {
+                addOption(k, v)
+            }
+        }
+        val response = YoutubeDL.getInstance().execute(request, null, null)
+        val jsonText = response.out.trim()
+        if (jsonText.isBlank()) {
+            throw RuntimeException("Empty response from yt-dlp.")
+        }
+        val firstBrace = jsonText.indexOf('{')
+        val lastBrace = jsonText.lastIndexOf('}')
+        return if (firstBrace >= 0 && lastBrace > firstBrace) {
+            JSONObject(jsonText.substring(firstBrace, lastBrace + 1))
+        } else {
+            JSONObject(jsonText)
+        }
+    }
+
+    private fun analyzeTikTokViaTikWm(cleanUrl: String): JSONObject {
+        val encoded = URLEncoder.encode(cleanUrl, "UTF-8")
+        val body = "url=$encoded&hd=1".toByteArray(Charsets.UTF_8)
+        val conn = URL("https://www.tikwm.com/api/").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 20_000
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        conn.setRequestProperty("User-Agent", DESKTOP_CHROME_UA)
+        conn.setRequestProperty("Accept", "application/json")
+        conn.outputStream.use { it.write(body) }
+
+        val respCode = conn.responseCode
+        val stream = if (respCode in 200..299) conn.inputStream else conn.errorStream
+        val text = BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() }
+        conn.disconnect()
+
+        if (respCode !in 200..299) {
+            throw RuntimeException("TikWM HTTP $respCode")
+        }
+        val root = JSONObject(text)
+        if (root.optInt("code", -1) != 0) {
+            throw RuntimeException(root.optString("msg", "TikTok video unavailable."))
+        }
+        val data = root.optJSONObject("data") ?: throw RuntimeException("Missing TikTok media data.")
+
+        fun absTikWmUrl(raw: String): String {
+            val s = raw.trim()
+            return when {
+                s.isBlank() -> ""
+                s.startsWith("http://") || s.startsWith("https://") -> s
+                s.startsWith("/") -> "https://www.tikwm.com$s"
+                else -> "https://www.tikwm.com/$s"
+            }
+        }
+
+        val hdUrl = absTikWmUrl(data.optString("hdplay"))
+        val sdUrl = absTikWmUrl(data.optString("play"))
+        val wmUrl = absTikWmUrl(data.optString("wmplay"))
+        val musicUrl = absTikWmUrl(data.optString("music"))
+        val bestMp4 = hdUrl.ifBlank { sdUrl }.ifBlank { wmUrl }
+        if (bestMp4.isBlank()) {
+            throw RuntimeException("No downloadable video URL found for this TikTok.")
+        }
+
+        val hdSize = data.optLong("hd_size", 0L)
+        val sdSize = data.optLong("size", 0L)
+        val title = data.optString("title").ifBlank { "TikTok Video" }
+        val duration = data.optDouble("duration", 0.0).takeIf { !it.isNaN() && it > 0 } ?: 0.0
+        val authorObj = data.optJSONObject("author")
+        val uploader = authorObj?.optString("nickname")?.ifBlank {
+            authorObj.optString("unique_id")
+        }?.ifBlank { "TikTok Creator" } ?: "TikTok Creator"
+        val thumbUrl = absTikWmUrl(data.optString("cover").ifBlank { data.optString("origin_cover") })
+
+        directFallbackCache[cleanUrl] = CachedDirectMedia(
+            hdUrl = bestMp4,
+            sdUrl = sdUrl.ifBlank { bestMp4 },
+            audioUrl = musicUrl,
+            title = title,
+            thumbUrl = thumbUrl
+        )
+
+        val qualities = JSONArray()
+        if (hdUrl.isNotBlank()) {
+            qualities.put(
+                JSONObject()
+                    .put("id", "1080p")
+                    .put("label", "1080p HD (No Watermark)")
+                    .put("sub", "MP4 • Best Quality")
+                    .put("badge", "HD")
+                    .put("ext", "mp4")
+                    .put("size_human", humanSize(hdSize).ifBlank { "MP4" })
+            )
+        }
+        qualities.put(
+            JSONObject()
+                .put("id", "720p")
+                .put("label", if (hdUrl.isNotBlank()) "720p Standard" else "HD (No Watermark)")
+                .put("sub", "MP4 • Fast Save")
+                .put("badge", "MP4")
+                .put("ext", "mp4")
+                .put("size_human", humanSize(sdSize).ifBlank { "MP4" })
+        )
+        if (musicUrl.isNotBlank()) {
+            qualities.put(
+                JSONObject()
+                    .put("id", "audio")
+                    .put("label", "MP3 Audio")
+                    .put("sub", "Original Sound")
+                    .put("badge", "MP3")
+                    .put("ext", "mp3")
+                    .put("size_human", "Audio")
+            )
+        }
+
+        return JSONObject()
+            .put("url", cleanUrl)
+            .put("title", title)
+            .put("uploader", uploader)
+            .put("platform", "TikTok")
+            .put("duration", duration)
+            .put("duration_human", if (duration > 0) formatDuration(duration) else "TikTok")
+            .put("thumb_url", thumbUrl)
+            .put("qualities", qualities)
+    }
+
+    private fun buildDirectLinkAnalyzeResponse(cleanUrl: String): JSONObject {
+        val lowerPath = Uri.parse(cleanUrl).path?.lowercase(Locale.ROOT) ?: ""
+        val len = probeDirectContentLength(cleanUrl)
+        val fileName = Uri.parse(cleanUrl).lastPathSegment ?: "Direct Video"
+        val qualities = JSONArray()
+            .put(
+                JSONObject()
+                    .put("id", "1080p")
+                    .put("label", "Original Quality")
+                    .put("sub", "Direct Media")
+                    .put("badge", "HD")
+                    .put("ext", if (lowerPath.endsWith(".mp3")) "mp3" else "mp4")
+                    .put("size_human", humanSize(len).ifBlank { "Direct" })
+            )
+            .put(
+                JSONObject()
+                    .put("id", "audio")
+                    .put("label", "MP3 Audio")
+                    .put("sub", "Audio Only • 192kbps")
+                    .put("badge", "MP3")
+                    .put("ext", "mp3")
+                    .put("size_human", "Audio")
+            )
+        return JSONObject()
+            .put("url", cleanUrl)
+            .put("title", fileName)
+            .put("uploader", "Direct Media")
+            .put("platform", "Direct Link")
+            .put("duration", 0)
+            .put("duration_human", "Direct File")
+            .put("thumb_url", "")
+            .put("qualities", qualities)
     }
 
     private fun buildAnalyzeResponse(cleanUrl: String, root: JSONObject): JSONObject {
@@ -293,98 +516,113 @@ class YtDlpEngine(
 
         try {
             val safeTitle = sanitizeStem(customTitle ?: "Video")
-            updateNotification(safeTitle, 3, "Preparing local yt-dlp...")
-            onProgress(3f, "Connecting with local yt-dlp...", "", "")
+            updateNotification(safeTitle, 3, "Preparing download...")
+            onProgress(3f, "Starting download...", "", "")
 
-            val outTemplate = File(workDir, "$safeTitle.%(ext)s").absolutePath
-            val request = YoutubeDLRequest(cleanUrl).apply {
-                addOption("--no-playlist")
-                addOption("--no-warnings")
-                addOption("--no-mtime")
-                addOption("--newline")
-                addOption("--socket-timeout", "25")
-                addOption("--retries", "4")
-                addOption("--fragment-retries", "4")
-                addOption("--user-agent", BROWSER_UA)
-                addOption("-o", outTemplate)
+            var downloadedViaDirect = false
+            var lastSpeed = ""
 
-                if (isAudio) {
-                    addOption("-f", "bestaudio/best")
-                    addOption("-x")
-                    addOption("--audio-format", "mp3")
-                    addOption("--audio-quality", "192K")
-                } else {
-                    val m = Pattern.compile("^(\\d+)p$").matcher(quality.lowercase(Locale.ROOT).trim())
-                    val maxDim = if (m.matches()) m.group(1)?.toIntOrNull() ?: 720 else 720
-                    // Supports both landscape (height <= maxDim) and vertical Reels/Shorts/TikTok (width <= maxDim)
-                    val fmt = if (ffmpegReady) {
-                        "bestvideo[height<=$maxDim][vcodec^=avc]+bestaudio[acodec^=mp4a]/" +
-                            "bestvideo[width<=$maxDim][vcodec^=avc]+bestaudio[acodec^=mp4a]/" +
-                            "best[height<=$maxDim][vcodec^=avc]/" +
-                            "best[width<=$maxDim][vcodec^=avc]/" +
-                            "bestvideo[height<=$maxDim]+bestaudio/" +
-                            "bestvideo[width<=$maxDim]+bestaudio/" +
-                            "best[height<=$maxDim]/best[width<=$maxDim]/best"
-                    } else {
-                        "best[height<=$maxDim][ext=mp4]/best[width<=$maxDim][ext=mp4]/best[ext=mp4]/best"
-                    }
-                    addOption("-f", fmt)
-                    if (ffmpegReady) {
-                        addOption("--merge-output-format", "mp4")
-                        addOption("--postprocessor-args", "Merger:-movflags +faststart")
-                    }
+            // 1) If already resolved via TikWM fallback during Analyze, stream directly at full speed!
+            val cached = directFallbackCache[cleanUrl]
+            if (cached != null) {
+                val directTarget = when {
+                    isAudio && cached.audioUrl.isNotBlank() -> cached.audioUrl
+                    quality == "1080p" -> cached.hdUrl
+                    else -> cached.sdUrl
                 }
+                if (directTarget.isNotBlank()) {
+                    val destFile = File(workDir, "$safeTitle.$targetExt")
+                    downloadDirectHttp(directTarget, destFile, jobId) { pct, spd ->
+                        lastSpeed = spd
+                        val uiPct = (pct * 0.94f).coerceAtLeast(4f)
+                        onProgress(uiPct, "Downloading TikTok (No Watermark)...", spd, "")
+                        updateNotification(safeTitle, uiPct.roundToInt(), "Downloading TikTok...")
+                    }
+                    downloadedViaDirect = true
+                }
+            } else if (isDirectMediaPath(cleanUrl)) {
+                val destFile = File(workDir, "$safeTitle.$targetExt")
+                downloadDirectHttp(cleanUrl, destFile, jobId) { pct, spd ->
+                    lastSpeed = spd
+                    onProgress((pct * 0.94f).coerceAtLeast(4f), "Downloading direct media...", spd, "")
+                }
+                downloadedViaDirect = true
             }
 
-            var lastSpeed = ""
-            var lastNotifTime = 0L
+            // 2) Standard yt-dlp local engine (with clean default UA first, desktop Chrome fallback second)
+            if (!downloadedViaDirect) {
+                val dlStrategies = mutableListOf<AnalyzeStrategy>(
+                    AnalyzeStrategy("default", null, emptyList()),
+                    AnalyzeStrategy("desktop_chrome", DESKTOP_CHROME_UA, emptyList())
+                )
+                if (isYouTubeUrl(cleanUrl)) {
+                    dlStrategies.add(
+                        AnalyzeStrategy(
+                            "youtube_android",
+                            null,
+                            listOf("--extractor-args" to "youtube:player_client=android,web")
+                        )
+                    )
+                }
 
-            try {
-                YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
-                    if (cancelledJobs.contains(jobId)) return@execute
-                    val text = line ?: ""
-                    val matcher = speedPattern.matcher(text)
-                    if (matcher.find()) {
-                        lastSpeed = matcher.group(1) ?: lastSpeed
+                var succeeded = false
+                var lastErr: Exception? = null
+                for (strategy in dlStrategies) {
+                    if (cancelledJobs.contains(jobId)) {
+                        throw InterruptedException("Download cancelled.")
                     }
-
-                    val clamped = progress.coerceIn(0f, 100f)
-                    val stage = when {
-                        text.contains("[Merger]", ignoreCase = true) ||
-                            text.contains("Merging", ignoreCase = true) -> "Merging streams with FFmpeg..."
-                        text.contains("[ExtractAudio]", ignoreCase = true) ||
-                            text.contains("Converting", ignoreCase = true) -> "Extracting MP3 audio..."
-                        clamped >= 99.5f -> "Finalizing file..."
-                        else -> "Downloading locally..."
-                    }
-                    val etaStr = if (etaInSeconds > 0) formatDuration(etaInSeconds.toDouble()) else ""
-                    val uiProgress = if (clamped >= 99.5f) 94f else (clamped * 0.92f).coerceAtLeast(4f)
-                    onProgress(uiProgress, stage, lastSpeed, etaStr)
-
-                    val now = System.currentTimeMillis()
-                    if (now - lastNotifTime > 700L) {
-                        lastNotifTime = now
-                        updateNotification(safeTitle, uiProgress.roundToInt(), stage)
+                    try {
+                        executeYtDlpDownload(
+                            jobId = jobId,
+                            cleanUrl = cleanUrl,
+                            safeTitle = safeTitle,
+                            workDir = workDir,
+                            isAudio = isAudio,
+                            quality = quality,
+                            strategy = strategy
+                        ) { uiPct, stage, spd, etaStr ->
+                            lastSpeed = spd
+                            onProgress(uiPct, stage, spd, etaStr)
+                        }
+                        succeeded = true
+                        break
+                    } catch (e: Exception) {
+                        if (cancelledJobs.contains(jobId) || e is InterruptedException) {
+                            throw InterruptedException("Download cancelled.")
+                        }
+                        lastErr = e
+                        Log.w(TAG, "Download strategy ${strategy.name} failed: ${e.message}")
                     }
                 }
-            } catch (ydlErr: Exception) {
-                if (cancelledJobs.contains(jobId)) {
-                    throw InterruptedException("Download cancelled.")
-                }
-                // Direct media link fallback
-                val lowerPath = try {
-                    Uri.parse(cleanUrl).path?.lowercase(Locale.ROOT) ?: ""
-                } catch (_: Exception) {
-                    ""
-                }
-                if (lowerPath.endsWith(".mp4") || lowerPath.endsWith(".webm") ||
-                    lowerPath.endsWith(".mov") || lowerPath.endsWith(".mp3") || lowerPath.endsWith(".m4a")
-                ) {
-                    downloadDirectHttp(cleanUrl, File(workDir, "$safeTitle.$targetExt"), jobId) { pct, spd ->
-                        onProgress(pct * 0.94f, "Downloading direct media...", spd, "")
+
+                // 3) TikTok direct no-watermark fallback during download as well
+                if (!succeeded && isTikTokUrl(cleanUrl)) {
+                    try {
+                        onProgress(6f, "Trying fast TikTok mirror...", "", "")
+                        analyzeTikTokViaTikWm(cleanUrl)
+                        val tkCached = directFallbackCache[cleanUrl]
+                        if (tkCached != null) {
+                            val directTarget = when {
+                                isAudio && tkCached.audioUrl.isNotBlank() -> tkCached.audioUrl
+                                quality == "1080p" -> tkCached.hdUrl
+                                else -> tkCached.sdUrl
+                            }
+                            if (directTarget.isNotBlank()) {
+                                val destFile = File(workDir, "$safeTitle.$targetExt")
+                                downloadDirectHttp(directTarget, destFile, jobId) { pct, spd ->
+                                    lastSpeed = spd
+                                    onProgress((pct * 0.94f).coerceAtLeast(6f), "Downloading TikTok (No Watermark)...", spd, "")
+                                }
+                                succeeded = true
+                            }
+                        }
+                    } catch (tkErr: Exception) {
+                        Log.w(TAG, "Download TikWM fallback failed: ${tkErr.message}")
                     }
-                } else {
-                    throw ydlErr
+                }
+
+                if (!succeeded) {
+                    throw (lastErr ?: RuntimeException("Download failed."))
                 }
             }
 
@@ -409,7 +647,6 @@ class YtDlpEngine(
             val savedUriString = publishToPublicDownloads(outputFile, finalFileName, mimeType)
             val sizeBytes = outputFile.length()
 
-            // Cleanup temp copy in app work dir
             workDir.deleteRecursively()
 
             val historyItem = JSONObject()
@@ -449,6 +686,91 @@ class YtDlpEngine(
         }
     }
 
+    private fun executeYtDlpDownload(
+        jobId: String,
+        cleanUrl: String,
+        safeTitle: String,
+        workDir: File,
+        isAudio: Boolean,
+        quality: String,
+        strategy: AnalyzeStrategy,
+        onProgress: (Float, String, String, String) -> Unit
+    ) {
+        val outTemplate = File(workDir, "$safeTitle.%(ext)s").absolutePath
+        val request = YoutubeDLRequest(cleanUrl).apply {
+            addOption("--no-playlist")
+            addOption("--no-warnings")
+            addOption("--no-mtime")
+            addOption("--newline")
+            addOption("--socket-timeout", "25")
+            addOption("--retries", "4")
+            addOption("--fragment-retries", "4")
+            if (!strategy.userAgent.isNullOrBlank()) {
+                addOption("--user-agent", strategy.userAgent)
+            }
+            for ((k, v) in strategy.extraArgs) {
+                addOption(k, v)
+            }
+            addOption("-o", outTemplate)
+
+            if (isAudio) {
+                addOption("-f", "bestaudio/best")
+                addOption("-x")
+                addOption("--audio-format", "mp3")
+                addOption("--audio-quality", "192K")
+            } else {
+                val m = Pattern.compile("^(\\d+)p$").matcher(quality.lowercase(Locale.ROOT).trim())
+                val maxDim = if (m.matches()) m.group(1)?.toIntOrNull() ?: 720 else 720
+                val fmt = if (ffmpegReady) {
+                    "bestvideo[height<=$maxDim][vcodec^=avc]+bestaudio[acodec^=mp4a]/" +
+                        "bestvideo[width<=$maxDim][vcodec^=avc]+bestaudio[acodec^=mp4a]/" +
+                        "best[height<=$maxDim][vcodec^=avc]/" +
+                        "best[width<=$maxDim][vcodec^=avc]/" +
+                        "bestvideo[height<=$maxDim]+bestaudio/" +
+                        "bestvideo[width<=$maxDim]+bestaudio/" +
+                        "best[height<=$maxDim]/best[width<=$maxDim]/best"
+                } else {
+                    "best[height<=$maxDim][ext=mp4]/best[width<=$maxDim][ext=mp4]/best[ext=mp4]/best"
+                }
+                addOption("-f", fmt)
+                if (ffmpegReady) {
+                    addOption("--merge-output-format", "mp4")
+                    addOption("--postprocessor-args", "Merger:-movflags +faststart")
+                }
+            }
+        }
+
+        var lastSpeed = ""
+        var lastNotifTime = 0L
+
+        YoutubeDL.getInstance().execute(request, jobId) { progress, etaInSeconds, line ->
+            if (cancelledJobs.contains(jobId)) return@execute
+            val matcher = speedPattern.matcher(line)
+            if (matcher.find()) {
+                lastSpeed = matcher.group(1) ?: lastSpeed
+            }
+
+            val clamped = progress.coerceIn(0f, 100f)
+            val stage = when {
+                line.contains("[Merger]", ignoreCase = true) ||
+                    line.contains("Merging", ignoreCase = true) -> "Merging streams with FFmpeg..."
+                line.contains("[ExtractAudio]", ignoreCase = true) ||
+                    line.contains("Converting", ignoreCase = true) -> "Extracting MP3 audio..."
+                clamped >= 99.5f -> "Finalizing file..."
+                else -> "Downloading locally..."
+            }
+            val etaStr = if (etaInSeconds > 0) formatDuration(etaInSeconds.toDouble()) else ""
+            val uiProgress = if (clamped >= 99.5f) 94f else (clamped * 0.92f).coerceAtLeast(4f)
+            onProgress(uiProgress, stage, lastSpeed, etaStr)
+
+            val now = System.currentTimeMillis()
+            if (now - lastNotifTime > 700L) {
+                lastNotifTime = now
+                updateNotification(safeTitle, uiProgress.roundToInt(), stage)
+            }
+        }
+    }
+
     fun cancelDownload(jobId: String) {
         cancelledJobs.add(jobId)
         try {
@@ -466,11 +788,17 @@ class YtDlpEngine(
         onPct: (Float, String) -> Unit
     ) {
         val conn = URL(urlStr).openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", BROWSER_UA)
+        conn.setRequestProperty("User-Agent", DESKTOP_CHROME_UA)
+        conn.setRequestProperty("Referer", "https://www.tiktok.com/")
         conn.connectTimeout = 20_000
         conn.readTimeout = 30_000
         conn.instanceFollowRedirects = true
         conn.connect()
+
+        if (conn.responseCode !in 200..299) {
+            conn.disconnect()
+            throw RuntimeException("HTTP ${conn.responseCode} while downloading video.")
+        }
 
         val total = conn.contentLengthLong
         var done = 0L
@@ -562,7 +890,7 @@ class YtDlpEngine(
         return try {
             val conn = URL(urlStr).openConnection() as HttpURLConnection
             conn.requestMethod = "HEAD"
-            conn.setRequestProperty("User-Agent", BROWSER_UA)
+            conn.setRequestProperty("User-Agent", DESKTOP_CHROME_UA)
             conn.connectTimeout = 8000
             conn.readTimeout = 8000
             val len = conn.contentLengthLong
@@ -633,6 +961,20 @@ class YtDlpEngine(
             .trim()
         return if (stripped.length > 220) stripped.substring(0, 220) + "..." else stripped
     }
+
+    private data class AnalyzeStrategy(
+        val name: String,
+        val userAgent: String?,
+        val extraArgs: List<Pair<String, String>>
+    )
+
+    private data class CachedDirectMedia(
+        val hdUrl: String,
+        val sdUrl: String,
+        val audioUrl: String,
+        val title: String,
+        val thumbUrl: String
+    )
 
     private data class Tier(
         val id: String,
