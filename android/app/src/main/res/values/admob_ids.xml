@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        ====================================================================
+        GOOGLE ADMOB CONFIGURATION (SINGLE FILE TO EDIT!)
+        Currently using OFFICIAL GOOGLE TEST IDs.
+        When you are ready to publish, replace ONLY these 3 values below
+        with your real AdMob App ID and Ad Unit IDs, then rebuild the APK.
+        ====================================================================
+    -->
+
+    <!-- AdMob App ID (note the ~ tilde) -->
+    <string name="admob_app_id" translatable="false">ca-app-pub-3940256099942544~3347511713</string>
+
+    <!-- AdMob Adaptive Banner Ad Unit ID (note the / slash) -->
+    <string name="admob_banner_id" translatable="false">ca-app-pub-3940256099942544/9214589741</string>
+
+    <!-- AdMob Interstitial Ad Unit ID (note the / slash) -->
+    <string name="admob_interstitial_id" translatable="false">ca-app-pub-3940256099942544/1033173712</string>
+</resources>

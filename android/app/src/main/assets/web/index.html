@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090418" />
+  <title>VibeSave — Anime Local Saver</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Smooth Anime Wallpaper Background -->
+  <div class="wallpaper-layer" aria-hidden="true">
+    <div id="wallpaperImg" class="wallpaper-img"></div>
+    <div id="wallpaperDim" class="wallpaper-dim"></div>
+    <div class="wallpaper-aurora"></div>
+  </div>
+
+  <!-- Soft Floating Sakura Petals Canvas -->
+  <canvas id="sakuraCanvas" class="sakura-canvas" aria-hidden="true"></canvas>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-wrap">
+        <img src="./vibesave_logo.png" alt="VibeSave" class="brand-icon" />
+        <div class="brand-text">
+          <span class="brand-name">VibeSave</span>
+          <span class="brand-sub">LOCAL ENGINE</span>
+        </div>
+      </div>
+
+      <button type="button" id="engineBadge" class="engine-pill" aria-label="Local engine status">
+        <span id="engineDot" class="status-dot warming"></span>
+        <span id="enginePillText">Booting...</span>
+      </button>
+    </header>
+
+    <!-- Scrollable Main Viewport -->
+    <main class="main-scroll">
+      <!-- TAB 1: DOWNLOAD -->
+      <section id="tabDownload" class="tab-panel active">
+        <div class="hero-block">
+          <div class="anime-chip">✦ Zero Backend • On-Device yt-dlp</div>
+          <h1>Save Videos Smoothly</h1>
+          <p>Paste any link or share directly from YouTube, Reels, TikTok &amp; more. Everything runs right on your phone.</p>
+        </div>
+
+        <!-- Paste Link Glass Card -->
+        <div class="glass-card input-card">
+          <form id="analyzeForm" autocomplete="off">
+            <div class="url-shell">
+              <span class="url-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" stroke-linecap="round" stroke-linejoin="round"/>
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </span>
+              <input
+                type="url"
+                id="urlInput"
+                placeholder="Paste video link here..."
+                inputmode="url"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+              />
+              <button type="button" id="clearBtn" class="mini-icon-btn hidden" aria-label="Clear link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                  <path d="M18 6L6 18M6 6l12 12" stroke-linecap="round" />
+                </svg>
+              </button>
+              <button type="button" id="pasteBtn" class="paste-btn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="9" y="9" width="13" height="13" rx="2"></rect>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+                </svg>
+                <span>Paste</span>
+              </button>
+            </div>
+
+            <button type="submit" id="fetchBtn" class="sakura-btn fetch-btn">
+              <span id="fetchBtnLabel">Fetch Video</span>
+              <svg id="fetchBtnIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                <path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+              <span id="fetchSpinner" class="btn-spinner hidden" aria-hidden="true"></span>
+            </button>
+          </form>
+
+          <div id="errorBox" class="error-box hidden" role="alert">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <path d="M12 8v4M12 16h.01" stroke-linecap="round"></path>
+            </svg>
+            <span id="errorMsg">Could not analyze this link.</span>
+          </div>
+
+          <div class="platform-row">
+            <span class="plat-pill">YouTube</span>
+            <span class="plat-pill">Shorts</span>
+            <span class="plat-pill">TikTok</span>
+            <span class="plat-pill">Reels</span>
+            <span class="plat-pill">Facebook</span>
+            <span class="plat-pill">X</span>
+          </div>
+        </div>
+
+        <!-- Skeleton Loading Card -->
+        <div id="loadingCard" class="glass-card skeleton-card hidden">
+          <div class="skel-thumb shimmer"></div>
+          <div class="skel-line w-60 shimmer"></div>
+          <div class="skel-line w-90 shimmer"></div>
+          <div class="skel-grid">
+            <div class="skel-box shimmer"></div>
+            <div class="skel-box shimmer"></div>
+            <div class="skel-box shimmer"></div>
+            <div class="skel-box shimmer"></div>
+          </div>
+        </div>
+
+        <!-- Result & Quality Selector Card -->
+        <div id="resultCard" class="glass-card result-card hidden">
+          <div class="thumb-box">
+            <img id="videoThumb" src="" alt="Thumbnail" />
+            <span id="videoPlatform" class="thumb-badge top-left">Video</span>
+            <span id="videoDuration" class="thumb-badge bottom-right">00:00</span>
+          </div>
+
+          <div class="meta-block">
+            <h2 id="videoTitle" class="video-title">Video Title</h2>
+            <p id="videoAuthor" class="video-author">Creator</p>
+          </div>
+
+          <div class="section-label">Choose Quality</div>
+          <div id="qualityGrid" class="quality-grid" role="radiogroup"></div>
+
+          <!-- Live Download Progress -->
+          <div id="progressCard" class="progress-card hidden">
+            <div class="prog-top">
+              <span id="progStage" class="prog-stage">Starting local yt-dlp...</span>
+              <span id="progPct" class="prog-pct">0%</span>
+            </div>
+            <div class="prog-track">
+              <div id="progFill" class="prog-fill" style="width: 4%"></div>
+            </div>
+            <div class="prog-meta">
+              <span id="progSpeed">On-device download</span>
+              <button type="button" id="cancelBtn" class="cancel-btn">Cancel</button>
+            </div>
+          </div>
+
+          <!-- Download Button -->
+          <button type="button" id="downloadBtn" class="sakura-btn dl-btn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+              <path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/>
+            </svg>
+            <span id="downloadBtnLabel">Download</span>
+          </button>
+
+          <!-- Post-download quick actions -->
+          <div id="doneActions" class="done-actions hidden">
+            <button type="button" id="playLastBtn" class="ghost-btn accent">
+              <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"/></svg>
+              <span>Play Video</span>
+            </button>
+            <button type="button" id="shareLastBtn" class="ghost-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/>
+                <path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>
+              </svg>
+              <span>Share</span>
+            </button>
+            <button type="button" id="folderLastBtn" class="ghost-btn">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/>
+              </svg>
+              <span>Folder</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: LIBRARY (HISTORY) -->
+      <section id="tabLibrary" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Saved Library</h2>
+            <p class="panel-sub">Saved directly in Downloads/VibeSave</p>
+          </div>
+          <div class="header-actions">
+            <button type="button" id="openDownloadsBtn" class="chip-action">Folder</button>
+            <button type="button" id="clearHistoryBtn" class="chip-action danger">Clear</button>
+          </div>
+        </div>
+
+        <div id="historyEmpty" class="glass-card empty-card">
+          <div class="empty-icon">✦</div>
+          <h3>No downloads yet</h3>
+          <p>Grab a video link from YouTube, TikTok, or Reels — your saved clips will appear right here.</p>
+        </div>
+
+        <div id="historyList" class="history-list"></div>
+      </section>
+
+      <!-- TAB 3: ENGINE & SETTINGS -->
+      <section id="tabEngine" class="tab-panel">
+        <div class="panel-header">
+          <div>
+            <h2>Engine &amp; Theme</h2>
+            <p class="panel-sub">100% local on-device controls</p>
+          </div>
+        </div>
+
+        <!-- Local yt-dlp Status -->
+        <div class="glass-card settings-card">
+          <div class="setting-row-top">
+            <div>
+              <h3 class="card-title">Embedded yt-dlp Engine</h3>
+              <p class="card-sub">Python + yt-dlp + FFmpeg bundled inside APK</p>
+            </div>
+            <span id="statusChip" class="status-chip">Checking</span>
+          </div>
+
+          <div class="stat-grid">
+            <div class="stat-box">
+              <span class="stat-k">yt-dlp</span>
+              <span id="statYtDlpVer" class="stat-v">—</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">FFmpeg</span>
+              <span id="statFfmpeg" class="stat-v">—</span>
+            </div>
+            <div class="stat-box">
+              <span class="stat-k">Mode</span>
+              <span class="stat-v">Local APK</span>
+            </div>
+          </div>
+
+          <button type="button" id="updateYtDlpBtn" class="sakura-btn full-btn">
+            <span id="updateBtnLabel">Update yt-dlp Now</span>
+            <span id="updateSpinner" class="btn-spinner hidden" aria-hidden="true"></span>
+          </button>
+        </div>
+
+        <!-- Anime Wallpaper Controls -->
+        <div class="glass-card settings-card">
+          <h3 class="card-title">Anime Wallpaper Theme</h3>
+          <p class="card-sub">Customize atmosphere for smooth viewing</p>
+
+          <div class="toggle-row">
+            <span>Floating Sakura Petals</span>
+            <label class="switch">
+              <input type="checkbox" id="petalsToggle" checked />
+              <span class="slider"></span>
+            </label>
+          </div>
+
+          <div class="range-block">
+            <div class="range-head">
+              <span>Wallpaper Brightness</span>
+              <span id="dimValueLabel">55%</span>
+            </div>
+            <input type="range" id="dimSlider" min="25" max="85" value="55" class="anime-range" />
+          </div>
+        </div>
+
+        <!-- Google AdMob Status -->
+        <div class="glass-card settings-card">
+          <div class="setting-row-top">
+            <div>
+              <h3 class="card-title">Google AdMob</h3>
+              <p class="card-sub">Banner (bottom) + Interstitial (after save)</p>
+            </div>
+            <span id="adModeBadge" class="status-chip test">TEST IDs</span>
+          </div>
+          <p class="hint-text">
+            Using official Google test IDs right now. Later, swap your real IDs in
+            <code>res/values/admob_ids.xml</code>.
+          </p>
+          <button type="button" id="testAdBtn" class="ghost-btn full-ghost">
+            Preview Test Interstitial Ad
+          </button>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Pill Navigation -->
+    <nav class="bottom-nav" aria-label="Primary navigation">
+      <button type="button" class="nav-btn active" data-tab="tabDownload">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 4v12m0 0l-5-5m5 5l5-5M5 20h14" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span>Save</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="tabLibrary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="3" y="5" width="18" height="14" rx="2.5"></rect>
+          <polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"></polygon>
+        </svg>
+        <span>Library</span>
+      </button>
+      <button type="button" class="nav-btn" data-tab="tabEngine">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        <span>Engine</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast hidden" role="status"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

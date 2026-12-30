@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical"
+    android:background="@color/anime_bg_deep">
+
+    <WebView
+        android:id="@+id/webView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:overScrollMode="never"
+        android:background="@color/anime_bg_deep" />
+
+    <!-- Subtle glowing divider above AdMob banner -->
+    <View
+        android:id="@+id/adDivider"
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#33FF6BCB" />
+
+    <!-- Anchored Adaptive AdMob Banner container -->
+    <FrameLayout
+        android:id="@+id/bannerContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="52dp"
+        android:background="@color/anime_bg_bar"
+        android:gravity="center" />
+
+</LinearLayout>

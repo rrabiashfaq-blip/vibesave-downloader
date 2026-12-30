@@ -1,0 +1,12 @@
+# Android Gradle build artifacts
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.keystore
+*.jks
+*.apk
+*.aab
+__pycache__/
+*.pyc
+.DS_Store

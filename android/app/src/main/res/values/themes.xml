@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VibeSaveAnime" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="android:windowBackground">@color/anime_bg_deep</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/anime_bg_bar</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="colorPrimary">@color/anime_sakura</item>
+        <item name="colorSecondary">@color/anime_violet</item>
+    </style>
+</resources>

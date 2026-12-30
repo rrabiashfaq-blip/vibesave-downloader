@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="anime_bg_deep">#090418</color>
+    <color name="anime_bg_bar">#0D0620</color>
+    <color name="anime_sakura">#FF6BCB</color>
+    <color name="anime_violet">#8B5CF6</color>
+    <color name="anime_border">#33FFFFFF</color>
+</resources>
