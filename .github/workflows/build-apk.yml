@@ -8,6 +8,9 @@ on:
       - ".github/workflows/build-apk.yml"
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-apk:
     runs-on: ubuntu-latest
@@ -30,12 +33,34 @@ jobs:
         with:
           gradle-version: "8.8"
 
-      - name: Build Debug/Release APKs (arm64-v8a & armeabi-v7a)
+      - name: Build APKs (arm64-v8a & armeabi-v7a)
         run: gradle assembleRelease --no-daemon
 
-      - name: Upload VibeSave APKs
+      - name: Prepare direct APK files
+        run: |
+          mkdir -p release-apks
+          cp app/build/outputs/apk/release/app-arm64-v8a-release.apk release-apks/VibeSave-Anime-arm64-v8a.apk
+          cp app/build/outputs/apk/release/app-armeabi-v7a-release.apk release-apks/VibeSave-Anime-armeabi-v7a.apk
+          ls -lh release-apks/
+
+      - name: Upload APKs to GitHub Actions Artifact
         uses: actions/upload-artifact@v4
         with:
           name: VibeSave-Anime-APKs
-          path: android/app/build/outputs/apk/release/*.apk
+          path: android/release-apks/*.apk
           if-no-files-found: error
+
+      - name: Publish direct APK download on GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-anime
+          name: "VibeSave Anime v1.0.0 (Direct APK)"
+          body: |
+            **100% Zero-Backend Android APK** (embedded Python + `yt-dlp` + `FFmpeg`, anime wallpaper theme, sakura petals, Share-to-VibeSave, and Google AdMob Test IDs).
+
+            - **Modern Phones (Recommended):** `VibeSave-Anime-arm64-v8a.apk`
+            - **Older 32-bit Phones:** `VibeSave-Anime-armeabi-v7a.apk`
+          files: |
+            android/release-apks/VibeSave-Anime-arm64-v8a.apk
+            android/release-apks/VibeSave-Anime-armeabi-v7a.apk
+          make_latest: "true"
